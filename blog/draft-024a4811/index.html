@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="robots" content="noindex, nofollow, noarchive">
+<title>Private Draft</title>
+<style>
+  :root {
+    --bg: #fafaf8;
+    --card: #ffffff;
+    --text: #1a1a1a;
+    --muted: #5f6876;
+    --border: #e5e7eb;
+    --accent: #1e2a3a;
+    --accent-hover: #0f172a;
+    --err: #b91c1c;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    min-height: 100vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 1.5rem;
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  .card {
+    width: 100%;
+    max-width: 400px;
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 2rem 1.75rem;
+    box-shadow: 0 8px 30px rgba(15, 23, 42, 0.06);
+  }
+  .badge {
+    display: inline-block;
+    font-size: 0.72rem;
+    font-weight: 600;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: #92400e;
+    background: #fef3c7;
+    border: 1px solid #fcd34d;
+    padding: 0.2rem 0.6rem;
+    border-radius: 999px;
+    margin-bottom: 1rem;
+  }
+  h1 {
+    font-size: 1.25rem;
+    font-weight: 700;
+    margin-bottom: 0.45rem;
+    color: #111827;
+  }
+  p {
+    font-size: 0.88rem;
+    line-height: 1.55;
+    color: var(--muted);
+    margin-bottom: 1.25rem;
+  }
+  label {
+    display: block;
+    font-size: 0.78rem;
+    font-weight: 600;
+    color: #374151;
+    margin-bottom: 0.4rem;
+  }
+  input[type="password"] {
+    width: 100%;
+    padding: 0.68rem 0.85rem;
+    font-size: 0.95rem;
+    border: 1px solid #cbd5e1;
+    border-radius: 8px;
+    outline: none;
+    background: #fff;
+    color: var(--text);
+    margin-bottom: 0.9rem;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+  }
+  input[type="password"]:focus {
+    border-color: #2563eb;
+    box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12);
+  }
+  button {
+    width: 100%;
+    padding: 0.7rem 1rem;
+    font-size: 0.92rem;
+    font-weight: 600;
+    color: #ffffff;
+    background: var(--accent);
+    border: none;
+    border-radius: 8px;
+    cursor: pointer;
+    transition: background 0.15s ease;
+  }
+  button:hover { background: var(--accent-hover); }
+  button:disabled { opacity: 0.6; cursor: wait; }
+  .status {
+    margin-top: 0.85rem;
+    font-size: 0.82rem;
+    min-height: 1.2em;
+    color: var(--muted);
+  }
+  .status.err { color: var(--err); }
+</style>
+</head>
+<body>
+  <main class="card">
+    <div class="badge">Private Preview</div>
+    <h1>Enter passphrase to view</h1>
+    <p>This draft is encrypted client-side. Enter the passphrase shared with you to unlock it in your browser.</p>
+    <form id="unlock-form" autocomplete="off">
+      <label for="pass">Passphrase</label>
+      <input id="pass" type="password" placeholder="Enter passphrase" required autofocus>
+      <button id="btn" type="submit">Unlock draft</button>
+      <div class="status" id="status" role="status" aria-live="polite"></div>
+    </form>
+  </main>
+
+<script>
+(function() {
+  'use strict';
+  const STORAGE_KEY = "preview_unlock_draft-024a4811";
+  const form = document.getElementById('unlock-form');
+  const input = document.getElementById('pass');
+  const btn = document.getElementById('btn');
+  const statusEl = document.getElementById('status');
+
+  // Preload encrypted payload immediately in background
+  const payloadPromise = fetch('./payload.bin', { cache: 'no-store' }).then(r => {
+    if (!r.ok) throw new Error('Could not load encrypted bundle (' + r.status + ')');
+    return r.arrayBuffer();
+  });
+
+  function uint8ToBase64(bytes) {
+    let binary = '';
+    const chunk = 0x8000;
+    for (let i = 0; i < bytes.length; i += chunk) {
+      binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+    }
+    return btoa(binary);
+  }
+
+  async function tryUnlock(passphrase, silentOnFail) {
+    btn.disabled = true;
+    statusEl.className = 'status';
+    statusEl.textContent = 'Decrypting draft...';
+    try {
+      const buf = await payloadPromise;
+      const view = new DataView(buf);
+      const u8 = new Uint8Array(buf);
+      const magic = String.fromCharCode(u8[0], u8[1], u8[2], u8[3]);
+      if (magic !== 'AGY1') throw new Error('Invalid bundle format');
+      const iterations = view.getUint32(4, false);
+      const salt = u8.slice(8, 24);
+      const iv = u8.slice(24, 36);
+      const ciphertext = u8.slice(36);
+
+      const enc = new TextEncoder();
+      const baseKey = await crypto.subtle.importKey(
+        'raw', enc.encode(passphrase.trim()), 'PBKDF2', false, ['deriveKey']
+      );
+      const aesKey = await crypto.subtle.deriveKey(
+        { name: 'PBKDF2', salt: salt, iterations: iterations, hash: 'SHA-256' },
+        baseKey,
+        { name: 'AES-GCM', length: 256 },
+        false,
+        ['decrypt']
+      );
+
+      const plainBuf = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: iv }, aesKey, ciphertext);
+      const pView = new DataView(plainBuf);
+      const pU8 = new Uint8Array(plainBuf);
+      const headerLen = pView.getUint32(0, false);
+      const dec = new TextDecoder('utf-8');
+      const manifest = JSON.parse(dec.decode(pU8.subarray(4, 4 + headerLen)));
+
+      let offset = 4 + headerLen;
+      let html = dec.decode(pU8.subarray(offset, offset + manifest.htmlLen));
+      offset += manifest.htmlLen;
+
+      for (const item of manifest.assets) {
+        const slice = pU8.subarray(offset, offset + item.len);
+        offset += item.len;
+        const dataUri = 'data:' + item.mime + ';base64,' + uint8ToBase64(slice);
+        html = html.split(item.key).join(dataUri);
+      }
+
+      try { sessionStorage.setItem(STORAGE_KEY, passphrase.trim()); } catch (_) {}
+
+      document.open();
+      document.write(html);
+      document.close();
+    } catch (err) {
+      btn.disabled = false;
+      if (silentOnFail) {
+        try { sessionStorage.removeItem(STORAGE_KEY); } catch (_) {}
+        statusEl.textContent = '';
+      } else {
+        statusEl.className = 'status err';
+        statusEl.textContent = (err && err.name === 'OperationError')
+          ? 'Incorrect passphrase. Please try again.'
+          : 'Could not unlock draft: ' + (err && err.message ? err.message : 'unknown error');
+        input.focus();
+        input.select();
+      }
+    }
+  }
+
+  form.addEventListener('submit', e => {
+    e.preventDefault();
+    if (!input.value.trim()) return;
+    tryUnlock(input.value, false);
+  });
+
+  // Auto-unlock on same-tab refresh
+  try {
+    const saved = sessionStorage.getItem(STORAGE_KEY);
+    if (saved) {
+      input.value = saved;
+      tryUnlock(saved, true);
+    }
+  } catch (_) {}
+})();
+</script>
+</body>
+</html>
