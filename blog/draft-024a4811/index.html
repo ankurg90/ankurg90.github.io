@@ -130,7 +130,6 @@
   const btn = document.getElementById('btn');
   const statusEl = document.getElementById('status');
 
-  // Preload encrypted payload immediately in background
   const payloadPromise = fetch('./payload.bin', { cache: 'no-store' }).then(r => {
     if (!r.ok) throw new Error('Could not load encrypted bundle (' + r.status + ')');
     return r.arrayBuffer();
@@ -217,7 +216,6 @@
     tryUnlock(input.value, false);
   });
 
-  // Auto-unlock on same-tab refresh
   try {
     const saved = sessionStorage.getItem(STORAGE_KEY);
     if (saved) {
